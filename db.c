@@ -16,9 +16,6 @@ typedef long long ssize_t;
 #define COLUMN_EMAIL_SIZE 255
 #define TABLE_MAX_PAGES 100
 
-
-
-
 #define size_of_attribute(Struct, Attribute) sizeof(((Struct*)0) -> Attribute)
 
 typedef struct{
@@ -34,7 +31,9 @@ typedef enum{
 
 typedef enum{
     PREPARE_SUCCESS,
+    PREPARE_NEGATIVE_ID,
     PREPARE_UNRECOGNIZED_STATEMENT,
+    PREPARE_STATEMENT_TOO_LONG,
     SYNTAX_ERROR
 } PrepareResult;
 
@@ -51,8 +50,8 @@ typedef enum{
 
 typedef struct{
     uint32_t id;
-    char username[COLUMN_USERNAME_SIZE];
-    char email[COLUMN_EMAIL_SIZE];
+    char username[COLUMN_USERNAME_SIZE + 1];
+    char email[COLUMN_EMAIL_SIZE + 1];
 } Row;
 
 typedef struct{
@@ -78,9 +77,14 @@ typedef struct{
 } Table;
 
 void read_input(InputBuffer *input_buffer);
+void print_row(Row* row);
 void print_prompt(void);
-void execute_statement(Statement *statement);
+ExecuteResult execute_insert(Statement* statement, Table* table);
+ExecuteResult execute_select(Statement* statement, Table* table);
+ExecuteResult execute_statement(Statement* statement, Table* table);
 void* row_slot(Table* table, uint32_t row_num);
+Table* new_table();
+void free_table(Table* table);
 MetaCommand do_meta_command(InputBuffer *input_buffer);
 PrepareResult prepare_statement(InputBuffer *input_buffer, Statement *statement);
 
@@ -100,6 +104,7 @@ void close_input_buffer(InputBuffer *input_buffer){
 
 int main(int argc, char *argv[]){
     InputBuffer *input_buffer = new_input_buffer();
+    Table* table = new_table();
     while(true){
         print_prompt();
         read_input(input_buffer);
@@ -117,13 +122,28 @@ int main(int argc, char *argv[]){
         switch(prepare_statement(input_buffer, &statement)){
             case(PREPARE_SUCCESS):
                 break;
+            case(PREPARE_STATEMENT_TOO_LONG):
+                printf("Username or email is too long.\n");
+                continue;
+            case(PREPARE_NEGATIVE_ID):
+                printf("ID must be a positive integer.\n");
+                continue;
             case(PREPARE_UNRECOGNIZED_STATEMENT):
                 printf("Unrecognized keyword at start of %s ", input_buffer->buffer);
                 continue;
         }
 
-        execute_statement(&statement);
-        printf("Executed.\n");
+        switch(execute_statement(&statement, table)){
+            case(EXECUTE_SUCCESS):
+                printf("Executed.\n");
+                break;
+            case(EXECUTE_TABLE_FULL):
+                printf("Execution failed: table is full.\n");
+                break;
+            case(EXECUTE_TABLE_EMPTY):
+                printf("Execution failed: table is empty.\n");
+                break;
+        }
     }
 }
 
@@ -135,16 +155,35 @@ MetaCommand do_meta_command(InputBuffer *input_buffer){
      }
 }
 
+PrepareResult prepare_insert(InputBuffer* input_buffer, Statement* statement){
+    statement->type = STATEMENT_INSERT;
+
+    char* keyword = strtok(input_buffer->buffer, " ");
+    char* id_string = strtok(NULL, " ");
+    char* username = strtok(NULL, " ");
+    char* email = strtok(NULL, " ");
+
+    if(id_string == NULL || username == NULL || email == NULL){
+        return SYNTAX_ERROR;
+    }
+
+    int id = atoi(id_string);
+    if(id < 0){
+        return PREPARE_NEGATIVE_ID;
+    }
+    if(strlen(username) > COLUMN_USERNAME_SIZE || strlen(email) > COLUMN_EMAIL_SIZE){
+        return PREPARE_STATEMENT_TOO_LONG;
+    }
+    statement->row_to_insert.id = (uint32_t)id;
+    strcpy(statement->row_to_insert.username, username);
+    strcpy(statement->row_to_insert.email, email);
+
+    return PREPARE_SUCCESS;
+}
+
 PrepareResult prepare_statement(InputBuffer *input_buffer, Statement *statement){
     if(strncmp(input_buffer->buffer, "insert", 6) == 0){
-        statement->type = STATEMENT_INSERT;
-        int args_assigned = sscanf(input_buffer->buffer, "Insert %d %s %s", &(statement->row_to_insert.id),
-                                    &(statement->row_to_insert.username),
-                                &(statement->row_to_insert.email));
-        
-        if(args_assigned < 3)  return SYNTAX_ERROR;
-
-        return PREPARE_SUCCESS;
+        return prepare_insert(input_buffer, statement);
     }
     if(strncmp(input_buffer->buffer, "select", 6) == 0){
         statement->type = STATEMENT_SELECT;
@@ -168,14 +207,12 @@ ssize_t getline(char **lineptr, size_t *n, FILE *stream) {
 }
 #endif
 
-void execute_statement(Statement *statement){
+ExecuteResult execute_statement(Statement *statement, Table* table){
     switch(statement->type){
         case(STATEMENT_INSERT):
-            printf("This is where we would do an insert.\n");
-            break;
+            return execute_insert(statement, table);
         case(STATEMENT_SELECT):
-            printf("This is where we would do a select.\n");
-            break;
+            return execute_select(statement, table);
     }
 }
 
@@ -217,6 +254,22 @@ void* row_slot(Table* table, uint32_t row_num){
     return (char*)page + byte_offset;
 }
 
+Table* new_table(){
+    Table* table = (Table*)malloc(sizeof(Table));
+    table->number_of_rows = 0;
+    for(uint32_t i = 0; i < TABLE_MAX_PAGES; i++){
+        table->pages[i] = NULL;
+    }
+    return table;
+}
+
+void free_table(Table* table){
+    for(uint32_t i = 0; i < TABLE_MAX_PAGES; i++){
+        free(table->pages[i]);
+    }
+    free(table);
+}
+
 ExecuteResult execute_insert(Statement* statement, Table* table){
     if(table->number_of_rows >= TABLE_MAX_ROWS){
         return EXECUTE_TABLE_FULL;
@@ -224,7 +277,7 @@ ExecuteResult execute_insert(Statement* statement, Table* table){
 
     Row* row_to_insert = &(statement->row_to_insert);
 
-    serialize_row(row_to_insert, table);
+    serialize_row(row_to_insert, row_slot(table, table->number_of_rows));
     table->number_of_rows++;
 
     return EXECUTE_SUCCESS;
