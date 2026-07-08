@@ -57,6 +57,7 @@ typedef struct{
 typedef struct{
     StatementType type;
     Row row_to_insert;
+    char database_name[100];
 } Statement;
 
 #define ID_SIZE        size_of_attribute(Row, id)
@@ -85,8 +86,12 @@ ExecuteResult execute_statement(Statement* statement, Table* table);
 void* row_slot(Table* table, uint32_t row_num);
 Table* new_table();
 void free_table(Table* table);
-MetaCommand do_meta_command(InputBuffer *input_buffer);
+void saveData(Table* table, const char* filename);
+void loadData(Table* table, const char* filename);
+MetaCommand do_meta_command(InputBuffer *input_buffer, Table* table);
 PrepareResult prepare_statement(InputBuffer *input_buffer, Statement *statement);
+PrepareResult prepare_insert(InputBuffer* input_buffer, Statement* statement);
+PrepareResult prepare_select(InputBuffer* input_buffer, Statement* statement);
 
 InputBuffer *new_input_buffer(void){
     InputBuffer *input_buffer = (InputBuffer*)malloc((sizeof(InputBuffer)));
@@ -109,7 +114,7 @@ int main(int argc, char *argv[]){
         print_prompt();
         read_input(input_buffer);
         if(input_buffer->buffer[0] == '.'){
-            switch(do_meta_command(input_buffer)){
+            switch(do_meta_command(input_buffer, table)){
                 case(META_COMMAND_SUCCESS):
                     continue;
                 case(META_COMMAND_UNRECOGNIZED_COMMAND):
@@ -147,9 +152,12 @@ int main(int argc, char *argv[]){
     }
 }
 
-MetaCommand do_meta_command(InputBuffer *input_buffer){
+MetaCommand do_meta_command(InputBuffer *input_buffer, Table* table){
      if(strcmp(input_buffer->buffer, ".exit") == 0){
             exit(EXIT_SUCCESS);
+     } else if(strcmp(input_buffer->buffer, ".save") == 0){
+            saveData(table, "data.db");
+            return META_COMMAND_SUCCESS;
      } else{
         return META_COMMAND_UNRECOGNIZED_COMMAND;
      }
@@ -181,14 +189,30 @@ PrepareResult prepare_insert(InputBuffer* input_buffer, Statement* statement){
     return PREPARE_SUCCESS;
 }
 
+PrepareResult prepare_select(InputBuffer* input_buffer, Statement* statement){
+    statement->type = STATEMENT_SELECT;
+
+    char* keyword = strtok(input_buffer->buffer, " ");
+    char* filler = strtok(NULL, " ");
+    char* database = strtok(NULL, " ");
+
+    if(filler == NULL || database == NULL){
+        return SYNTAX_ERROR;
+    }
+    strcpy(statement->database_name, database);
+
+    return PREPARE_SUCCESS;
+
+}
+
 PrepareResult prepare_statement(InputBuffer *input_buffer, Statement *statement){
     if(strncmp(input_buffer->buffer, "insert", 6) == 0){
         return prepare_insert(input_buffer, statement);
     }
     if(strncmp(input_buffer->buffer, "select", 6) == 0){
-        statement->type = STATEMENT_SELECT;
-        return PREPARE_SUCCESS;
+        return prepare_select(input_buffer, statement);
     }
+
     return PREPARE_UNRECOGNIZED_STATEMENT;
 }
 
@@ -212,6 +236,7 @@ ExecuteResult execute_statement(Statement *statement, Table* table){
         case(STATEMENT_INSERT):
             return execute_insert(statement, table);
         case(STATEMENT_SELECT):
+            loadData(table, statement->database_name);
             return execute_select(statement, table);
     }
 }
@@ -252,6 +277,37 @@ void* row_slot(Table* table, uint32_t row_num){
     uint32_t row_offset = row_num % ROWS_PER_PAGE;
     uint32_t byte_offset = row_offset * ROW_SIZE;
     return (char*)page + byte_offset;
+}
+
+void saveData(Table* table, const char* filename){
+    FILE* file = fopen(filename, "ab");
+    if(file == NULL){
+        printf("Error opening file.\n");
+        return;
+    }
+    for(int i = 0;i < table->number_of_rows; i++){
+        Row row;
+        deserialize_row(row_slot(table, i), &row);
+        fwrite(&row, sizeof(Row), 1, file);
+    }
+    fclose(file);
+}
+
+void loadData(Table* table, const char* filename){
+    strncat(filename, ".db", 3);
+    FILE* file = fopen(filename, "rb");
+    if(file == NULL){
+        printf("Error opening file.\n");
+        return;
+    }
+    Row row;
+    while(fread(&row, sizeof(Row), 1, file) == 1){
+        Statement statement;
+        statement.type = STATEMENT_INSERT;
+        statement.row_to_insert = row;
+        execute_insert(&statement, table);
+    }
+    fclose(file);
 }
 
 Table* new_table(){
