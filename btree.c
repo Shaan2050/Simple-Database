@@ -33,12 +33,25 @@ block* createBlock(int keys){
     newBlock->next = NULL;
     return newBlock;
 }
-
-int splitBlock(block* fullBlock){
+* 1 * 2 * 3 * 4 *
+int splitBlock(block* callingBlock, block* fullBlock){
     block* block2 = createBlock(fullBlock->keys_limit);
 
-    int midIndex =(int) round((fullBlock->num_keys / 2.0));
-    
+    int midIndex =(int) round(((fullBlock->num_keys + 1) / 2.0));
+    midIndex = 2 * midIndex - 1;
+
+    for(int i = midIndex; i < fullBlock->blockSize; i++){
+        block2->keys[i - midIndex] = fullBlock->keys[i];
+        fullBlock->keys[i].key = NULL;
+        fullBlock->keys[i].child = NULL;
+        fullBlock->keys[i].row = NULL;
+    }
+
+    block2->num_keys = fullBlock->num_keys - (midIndex / 2);
+    fullBlock->num_keys = midIndex / 2;
+
+    fullBlock->next = block2;
+    return midIndex;
 }
 
 /**
