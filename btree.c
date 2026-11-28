@@ -1,58 +1,39 @@
 #include "db.h"
 
+/**
+ * If its a leaf node it will have a row, if its not it will have a child block
+ */
 typedef struct node{
-    int* key;
-    struct node* child;
+    int key;
+    struct block *childBlock;
     Row* row;
 } node;
 
 typedef struct block{
     int num_keys;
     int keys_limit;
-    int blockSize;
     node* keys;
     struct block* next;
-} block;
+    struct block* previous;
+} block_t;
 
 typedef struct btree{
-    block* root;
+    block_t* root;
 } btree;
 
 
-block* createBlock(int keys){
-    block* newBlock = (block*)malloc(sizeof(block));
+block_t* createBlock(int keys){
+    block_t* newBlock = (block_t*)malloc(sizeof(block_t));
+
     newBlock->num_keys = 0;
     newBlock->keys_limit = keys;
-    newBlock->blockSize = keys*2 + 1;
-    newBlock->keys = (node*)malloc(newBlock->blockSize * sizeof(node));
-    for(int i = 0; i < newBlock->blockSize; i++){
-        newBlock->keys[i].key = NULL;
-        newBlock->keys[i].child = NULL;
-        newBlock->keys[i].row = NULL;
-    }
+    newBlock->keys = (node*)calloc(keys + 1, sizeof(node));
+    
     newBlock->next = NULL;
+    newBlock->previous = NULL;
     return newBlock;
 }
-* 1 * 2 * 3 * 4 *
-int splitBlock(block* callingBlock, block* fullBlock){
-    block* block2 = createBlock(fullBlock->keys_limit);
 
-    int midIndex =(int) round(((fullBlock->num_keys + 1) / 2.0));
-    midIndex = 2 * midIndex - 1;
-
-    for(int i = midIndex; i < fullBlock->blockSize; i++){
-        block2->keys[i - midIndex] = fullBlock->keys[i];
-        fullBlock->keys[i].key = NULL;
-        fullBlock->keys[i].child = NULL;
-        fullBlock->keys[i].row = NULL;
-    }
-
-    block2->num_keys = fullBlock->num_keys - (midIndex / 2);
-    fullBlock->num_keys = midIndex / 2;
-
-    fullBlock->next = block2;
-    return midIndex;
-}
 
 /**
  * Inserts a row into a block in sorted order based on the row's ID.
@@ -60,37 +41,107 @@ int splitBlock(block* callingBlock, block* fullBlock){
  * @param block The block into which to insert the row.
  * @param row The row to insert.
  */
-void sortedInsertion(block* block, Row* row){
+void sortedInsertion(block_t* block, Row* row){
     int i = 1;
-    while(i < 2 * block->num_keys && row->id > *(block->keys[i].key)){
-        i+=2;
-    }
-    int keyIndex = 2 * block->num_keys + 1;
-    int pointerIndex = keyIndex - 1;
-
-    for(; keyIndex > i; keyIndex-=2, pointerIndex-=2){
-        block->keys[keyIndex] = block->keys[keyIndex-2];
-        block->keys[pointerIndex] = block->keys[pointerIndex-2];
+    int n = block->num_keys;
+    while(i <= n && row->id > block->keys[i].key){
+        i++;
     }
 
-    block->keys[i].key = &(row->id);
+    for (int j = n + 1; j > i; j--) {
+        block->keys[j] = block->keys[j - 1];
+    }
+
+    block->keys[i].key = row->id;
     block->keys[i].row = row;
-    block->keys[i-1].child = NULL; // Assuming no child for the new key
 
     block->num_keys++;
+}
+
+block_t *splitLeafBlock(block_t *block){
+    block_t *newBlock = createBlock(block->keys_limit);
+    int midIndex = block->num_keys / 2; // 50-50 split
+
+    block_t *tempNext = block->next;
+    block->next = newBlock;
+
+    newBlock->previous = block;
+    newBlock->next = tempNext;
+    tempNext->previous = newBlock;
+
+    for(int i = 1; i <= midIndex; i++){
+        memmove(&newBlock->keys[i], &block->keys[i + midIndex], sizeof(node));
+        block->keys[i + midIndex].key = 0;
+        block->keys[i + midIndex].row = NULL;
+        block->keys[i + midIndex].childBlock = NULL;
+
+        newBlock->num_keys++;
+        block->num_keys--;
+    }
+
+    return newBlock;
+}
+
+block_t *splitInternalBlock(block_t *block, int *promotedKey){
+    block_t *newBlock = createBlock(block->keys_limit);
+    int midIndex = block->num_keys / 2; // 50-50 split
+    *promotedKey = block->keys[midIndex].key; // Promote the middle key
+
+    block_t *tempNext = block->next;
+    block->next = newBlock;
+
+    newBlock->previous = block;
+    newBlock->next = tempNext;
+    tempNext->previous = newBlock;
+
+    for(int i = 1; i <= midIndex; i++){
+        newBlock->keys[i].key = block->keys[i + midIndex].key;
+        newBlock->keys[i].childBlock = block->keys[i + midIndex].childBlock;
+
+        newBlock->num_keys++;
+        block->num_keys--;
+    }
+
+    return newBlock;
 }
 
 btree* insertion(btree* btree, Row* row){
     if(btree->root == NULL){
         btree->root = createBlock(3); // Assuming a minimum degree of 3
-        btree->root->keys[1].key = &(row->id);
-        btree->root->keys[1].row = row;
-        (btree->root->num_keys)++;
+        sortedInsertion(btree->root, row);
         return btree;
     }
 
     if(btree->root->num_keys == btree->root->keys_limit){
+        block_t *newRoot = createBlock(btree->root->keys_limit);
+        block_t *newBlock = splitBlock(btree->root);
 
+        newRoot->keys[0].childBlock = btree->root;
+
+        newRoot->keys[1].key = newBlock->keys[0].key;
+        newRoot->keys[1].childBlock = newBlock;
+
+        btree->root = newRoot;
     }
-    
+
+    block_t *currentBlock = btree->root;
+
+    while(!isLeaf(currentBlock)){
+        int i = 1;
+        while(i <= currentBlock->num_keys && row->id > currentBlock->keys[i].key){
+            i++;
+        }
+        currentBlock = currentBlock->keys[i-1].childBlock;
+    }
+    sortedInsertion(currentBlock, row);
+    return btree;
+}
+
+int isLeaf(block_t* block){
+    for(int i = 0; i < block->num_keys; i++){
+        if(block->keys[i].childBlock != NULL){
+            return 0; // Not a leaf
+        }
+    }
+    return 1; // Is a leaf
 }
