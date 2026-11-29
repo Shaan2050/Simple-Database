@@ -41,7 +41,7 @@ block_t* createBlock(int keys){
  * @param block The block into which to insert the row.
  * @param row The row to insert.
  */
-void sortedInsertion(block_t* block, Row* row){
+void insertLeaf(block_t* block, Row* row){
     int i = 1;
     int n = block->num_keys;
     while(i <= n && row->id > block->keys[i].key){
@@ -58,18 +58,40 @@ void sortedInsertion(block_t* block, Row* row){
     block->num_keys++;
 }
 
-block_t *splitLeafBlock(block_t *block){
+void insertInternal(block_t *block, int key, block_t *childBlock){
+    int i = 1;
+    int n = block->num_keys;
+    while(i <= n && key > block->keys[i].key){
+        i++;
+    }
+
+    for (int j = n + 1; j > i; j--) {
+        block->keys[j] = block->keys[j - 1];
+    }
+
+    block->keys[i].key = key;
+    block->keys[i].childBlock = childBlock;
+
+    block->num_keys++;
+
+}
+
+block_t *splitLeafBlock(block_t *block, int *promotedKey){
     block_t *newBlock = createBlock(block->keys_limit);
-    int midIndex = block->num_keys / 2; // 50-50 split
+    int numKeys = block->num_keys;
+    int midIndex = numKeys / 2; // 50-50 split
 
     block_t *tempNext = block->next;
     block->next = newBlock;
 
     newBlock->previous = block;
     newBlock->next = tempNext;
-    tempNext->previous = newBlock;
+    if(tempNext != NULL){
+        tempNext->previous = newBlock;
+    }
 
-    for(int i = 1; i <= midIndex; i++){
+    int rightCount = numKeys - midIndex;
+    for(int i = 1; i <= rightCount; i++){
         memmove(&newBlock->keys[i], &block->keys[i + midIndex], sizeof(node));
         block->keys[i + midIndex].key = 0;
         block->keys[i + midIndex].row = NULL;
@@ -79,28 +101,31 @@ block_t *splitLeafBlock(block_t *block){
         block->num_keys--;
     }
 
+    *promotedKey = newBlock->keys[1].key; // Promote the first key of the new block
     return newBlock;
 }
 
 block_t *splitInternalBlock(block_t *block, int *promotedKey){
     block_t *newBlock = createBlock(block->keys_limit);
-    int midIndex = block->num_keys / 2; // 50-50 split
+    int numKeys = block->num_keys;
+    int midIndex = numKeys / 2; // 50-50 split
     *promotedKey = block->keys[midIndex].key; // Promote the middle key
 
-    block_t *tempNext = block->next;
-    block->next = newBlock;
+    newBlock->keys[0].childBlock = block->keys[midIndex].childBlock;
 
-    newBlock->previous = block;
-    newBlock->next = tempNext;
-    tempNext->previous = newBlock;
-
-    for(int i = 1; i <= midIndex; i++){
+    int rightCount = numKeys - midIndex;
+    for(int i = 1; i <= rightCount; i++){
         newBlock->keys[i].key = block->keys[i + midIndex].key;
         newBlock->keys[i].childBlock = block->keys[i + midIndex].childBlock;
+
+        block->keys[i + midIndex].key = 0;
+        block->keys[i + midIndex].childBlock = NULL;
 
         newBlock->num_keys++;
         block->num_keys--;
     }
+
+    block->keys[midIndex] = (node){0}; // Clear the promoted key from the original block
 
     return newBlock;
 }
@@ -108,33 +133,67 @@ block_t *splitInternalBlock(block_t *block, int *promotedKey){
 btree* insertion(btree* btree, Row* row){
     if(btree->root == NULL){
         btree->root = createBlock(3); // Assuming a minimum degree of 3
-        sortedInsertion(btree->root, row);
+        insertLeaf(btree->root, row);
         return btree;
     }
 
     if(btree->root->num_keys == btree->root->keys_limit){
         block_t *newRoot = createBlock(btree->root->keys_limit);
-        block_t *newBlock = splitBlock(btree->root);
+        int promotedKey;
+        block_t *newBlock = splitLeafBlock(btree->root, &promotedKey);
 
         newRoot->keys[0].childBlock = btree->root;
 
-        newRoot->keys[1].key = newBlock->keys[0].key;
-        newRoot->keys[1].childBlock = newBlock;
+        insertInternal(newRoot, promotedKey, newBlock);
 
         btree->root = newRoot;
     }
 
     block_t *currentBlock = btree->root;
-
-    while(!isLeaf(currentBlock)){
-        int i = 1;
-        while(i <= currentBlock->num_keys && row->id > currentBlock->keys[i].key){
-            i++;
-        }
-        currentBlock = currentBlock->keys[i-1].childBlock;
-    }
-    sortedInsertion(currentBlock, row);
+    insert(currentBlock, row);
+    
+    
     return btree;
+}
+
+block_t *insert(block_t *block, Row *row){
+    int promotedLeafKey;
+    if(isLeaf(block)){
+        if(block->num_keys < block->keys_limit){
+            insertLeaf(block, row);
+            return NULL;
+        } else{
+            
+            block_t *newLeaf = splitLeafBlock(block, &promotedLeafKey);
+            if(row->id > promotedLeafKey){
+                insertLeaf(newLeaf, row);
+            } else{
+                insertLeaf(block, row);
+            }
+
+            return newLeaf;
+        }
+    } else{
+        int i = 1;
+        while(row->id > block->keys[i].key && i < block->num_keys) i++;
+        block_t *newBlock = insert(block->keys[i].childBlock, row);
+
+        if(newBlock != NULL){
+            if(block->num_keys < block->keys_limit){
+                insertInternal(block, newBlock->keys[0].key, newBlock);
+                return NULL;
+            } else{
+                int promotedKey;
+                block_t *splitBlock = splitInternalBlock(block, &promotedKey);
+                if(row->id > promotedKey){
+                    insertInternal(splitBlock, row->id, newBlock);
+                } else{
+                    insertInternal(block, row->id, newBlock);
+                }
+                return splitBlock;
+            }
+        }
+    }
 }
 
 int isLeaf(block_t* block){
