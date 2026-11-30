@@ -122,10 +122,10 @@ block_t *splitInternalBlock(block_t *block, int *promotedKey){
         block->keys[i + midIndex].childBlock = NULL;
 
         newBlock->num_keys++;
-        block->num_keys--;
     }
 
     block->keys[midIndex] = (node){0}; // Clear the promoted key from the original block
+    block->num_keys = midIndex - 1; // Adjust the number of keys in the original block
 
     return newBlock;
 }
@@ -137,35 +137,37 @@ btree* insertion(btree* btree, Row* row){
         return btree;
     }
 
-    if(btree->root->num_keys == btree->root->keys_limit){
-        block_t *newRoot = createBlock(btree->root->keys_limit);
-        int promotedKey;
-        block_t *newBlock = splitLeafBlock(btree->root, &promotedKey);
-
-        newRoot->keys[0].childBlock = btree->root;
-
-        insertInternal(newRoot, promotedKey, newBlock);
-
+    int promoted;
+    block_t* newRight = insert(btree->root, row, &promoted);
+    if(newRight != NULL){
+        block_t* newRoot = createBlock(btree->root->keys_limit);
+        newRoot->keys[0].childBlock = btree->root;   // leftmost child, no key
+        newRoot->keys[1].key        = promoted;
+        newRoot->keys[1].childBlock = newRight;
+        newRoot->num_keys = 1;
         btree->root = newRoot;
     }
-
-    block_t *currentBlock = btree->root;
-    insert(currentBlock, row);
     
     
     return btree;
 }
 
-block_t *insert(block_t *block, Row *row){
-    int promotedLeafKey;
+/**
+ * Inserts a row into B+ tree.
+ * Recursively finds the correct block to insert the row,
+ * @param promotedKey Pointer that is update with the key to be promoted if a split occurs.
+ * @return Returns a pointer to the new block if a split occurs, otherwise returns NULL.
+ */
+block_t *insert(block_t *block, Row *row, int *promotedKey){
+    
     if(isLeaf(block)){
         if(block->num_keys < block->keys_limit){
             insertLeaf(block, row);
             return NULL;
         } else{
             
-            block_t *newLeaf = splitLeafBlock(block, &promotedLeafKey);
-            if(row->id > promotedLeafKey){
+            block_t *newLeaf = splitLeafBlock(block, promotedKey);
+            if(row->id >= *promotedKey){
                 insertLeaf(newLeaf, row);
             } else{
                 insertLeaf(block, row);
@@ -175,24 +177,30 @@ block_t *insert(block_t *block, Row *row){
         }
     } else{
         int i = 1;
-        while(row->id > block->keys[i].key && i < block->num_keys) i++;
-        block_t *newBlock = insert(block->keys[i].childBlock, row);
+        while(row->id >= block->keys[i].key && i <= block->num_keys) i++;
+        block_t *newBlock = insert(block->keys[i - 1].childBlock, row, promotedKey);
+
 
         if(newBlock != NULL){
+            int childKey = *promotedKey;
             if(block->num_keys < block->keys_limit){
-                insertInternal(block, newBlock->keys[0].key, newBlock);
+                insertInternal(block, childKey, newBlock);
                 return NULL;
             } else{
-                int promotedKey;
-                block_t *splitBlock = splitInternalBlock(block, &promotedKey);
-                if(row->id > promotedKey){
-                    insertInternal(splitBlock, row->id, newBlock);
+                int thisPromotedKey;
+                block_t *splitBlock = splitInternalBlock(block, &thisPromotedKey);
+
+                // Determines if new row should go to the left or right block after the split
+                if(childKey >= thisPromotedKey){
+                    insertInternal(splitBlock, childKey, newBlock);
                 } else{
-                    insertInternal(block, row->id, newBlock);
+                    insertInternal(block, childKey, newBlock);
                 }
                 return splitBlock;
             }
         }
+
+        return NULL;
     }
 }
 
