@@ -1,25 +1,8 @@
-#include "db.h"
+#include "btree.h"
 
 /**
  * If its a leaf node it will have a row, if its not it will have a child block
  */
-typedef struct node{
-    int key;
-    struct block *childBlock;
-    Row* row;
-} node;
-
-typedef struct block{
-    int num_keys;
-    int keys_limit;
-    node* keys;
-    struct block* next;
-    struct block* previous;
-} block_t;
-
-typedef struct btree{
-    block_t* root;
-} btree;
 
 
 block_t* createBlock(int keys){
@@ -130,9 +113,13 @@ block_t *splitInternalBlock(block_t *block, int *promotedKey){
     return newBlock;
 }
 
-btree* insertion(btree* btree, Row* row){
+btree_t* insertion(btree_t* btree, Row* row){
+    if(btree == NULL){
+        btree = (btree_t*)malloc(sizeof(btree_t));
+        btree->root = NULL;
+    }
     if(btree->root == NULL){
-        btree->root = createBlock(3); // Assuming a minimum degree of 3
+        btree->root = createBlock(4); // Assuming a minimum degree of 4
         insertLeaf(btree->root, row);
         return btree;
     }
@@ -177,7 +164,7 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
         }
     } else{
         int i = 1;
-        while(row->id >= block->keys[i].key && i <= block->num_keys) i++;
+        while(i <= block->num_keys && row->id >= block->keys[i].key) i++;
         block_t *newBlock = insert(block->keys[i - 1].childBlock, row, promotedKey);
 
 
@@ -202,6 +189,29 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
 
         return NULL;
     }
+}
+
+Row *search(btree_t* btree, int id, int *blocksVisited){
+    block_t* currentBlock = btree->root;
+    *blocksVisited = 0;
+    while(currentBlock != NULL){
+        int i = 1;
+        (*blocksVisited)++;
+        while(i <= currentBlock->num_keys && id > currentBlock->keys[i].key){
+            i++;
+        }
+
+        if(i <= currentBlock->num_keys && id == currentBlock->keys[i].key){
+            return currentBlock->keys[i].row; // Found the row
+        }
+
+        if(isLeaf(currentBlock)){
+            return NULL; // Not found in leaf
+        } else{
+            currentBlock = currentBlock->keys[i - 1].childBlock; // Move to the child block
+        }
+    }
+    return NULL; // Not found
 }
 
 int isLeaf(block_t* block){
