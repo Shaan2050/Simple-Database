@@ -191,30 +191,26 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
     }
 }
 
+// incomplete
 Row *search(btree_t* btree, int id, int *blocksVisited){
     block_t* currentBlock = btree->root;
     *blocksVisited = 0;
     while(currentBlock != NULL){
         int i = 1;
         (*blocksVisited)++;
-        while(i <= currentBlock->num_keys && id > currentBlock->keys[i].key){
+        while(i <= currentBlock->num_keys && id >= currentBlock->keys[i].key){
             i++;
         }
 
-        if(i <= currentBlock->num_keys && id == currentBlock->keys[i].key){
-            return currentBlock->keys[i].row; // Found the row
-        }
-
-        if(isLeaf(currentBlock)){
-            return NULL; // Not found in leaf
-        } else{
-            currentBlock = currentBlock->keys[i - 1].childBlock; // Move to the child block
-        }
+        
     }
     return NULL; // Not found
 }
 
 int isLeaf(block_t* block){
+    if(block == NULL){
+        return 0; // NULL block is not a leaf
+    }
     for(int i = 0; i < block->num_keys; i++){
         if(block->keys[i].childBlock != NULL){
             return 0; // Not a leaf
