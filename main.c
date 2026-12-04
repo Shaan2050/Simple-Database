@@ -1,29 +1,28 @@
 #include <stdlib.h>
+
 #include <stdio.h>
 #include "btree.h"
 
 
+
 int main(void){
-    Row row1 = {1, "user1", "email1@example.com"};
-    Row row2 = {2, "user2", "email2@example.com"};
-    Row row3 = {3, "user3", "email3@gmail.com"};
-    Row row4 = {4, "user4", "email4@yahoo.com"};
-    Row row5 = {5, "user5", "email5@hotmail.com"};
+    btree_t *t = NULL;
+    Row rows[40];
 
-    Row rows[] = {row1, row2, row3, row4, row5};
-
-    btree_t *tree = NULL;
-    for(size_t i = 0; i < sizeof(rows)/sizeof(rows[0]); i++){
-        tree = insertion(tree, &rows[i]);
+    srand(42);
+    for (int i = 0; i < 40; i++){
+        rows[i] = (Row){ (i+1), "user", "u@x" };
+        t = insertion(t, &rows[i]);
     }
 
-    int blocksVisited = 0;
-    Row* foundRow = search(tree, 3, &blocksVisited);
-    if(foundRow != NULL){
-        printf("Row found: ID=%d, Name=%s, Email=%s\n", foundRow->id, foundRow->username, foundRow->email);
-    } else {
-        printf("Row not found.\n");
+    int ok = 0;
+    for (int i = 0; i < 40; i++){
+        int visited = 0;
+        Row* r = search(t, (i+1), &visited);
+        if (r && r->id == (i+1)) ok++;
+        else printf("MISS id=%d visited=%d\n", i+1, visited);
     }
-    printf("Blocks visited: %d\n", blocksVisited);
+    printf("%d/%d found\n", ok, 40);
+    return ok == 40 ? 0 : 1;
 
 }
