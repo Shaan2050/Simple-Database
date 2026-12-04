@@ -146,7 +146,6 @@ btree_t* insertion(btree_t* btree, Row* row){
  * @return Returns a pointer to the new block if a split occurs, otherwise returns NULL.
  */
 block_t *insert(block_t *block, Row *row, int *promotedKey){
-    
     if(isLeaf(block)){
         if(block->num_keys < block->keys_limit){
             insertLeaf(block, row);
@@ -167,14 +166,13 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
         while(i <= block->num_keys && row->id >= block->keys[i].key) i++;
         block_t *newBlock = insert(block->keys[i - 1].childBlock, row, promotedKey);
 
-
         if(newBlock != NULL){
             int childKey = *promotedKey;
             if(block->num_keys < block->keys_limit){
                 insertInternal(block, childKey, newBlock);
                 return NULL;
             } else{
-                int thisPromotedKey;
+                int thisPromotedKey; // This will hold the key to be promoted after splitting the internal block
                 block_t *splitBlock = splitInternalBlock(block, &thisPromotedKey);
 
                 // Determines if new row should go to the left or right block after the split
@@ -183,6 +181,7 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
                 } else{
                     insertInternal(block, childKey, newBlock);
                 }
+                *promotedKey = thisPromotedKey; // update the promoted key for the parent after splitting internal block
                 return splitBlock;
             }
         }
@@ -191,7 +190,7 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
     }
 }
 
-// incomplete
+
 Row *search(btree_t* btree, int id, int *blocksVisited){
     block_t* currentBlock = btree->root;
     *blocksVisited = 0;
@@ -200,6 +199,16 @@ Row *search(btree_t* btree, int id, int *blocksVisited){
         (*blocksVisited)++;
         while(i <= currentBlock->num_keys && id >= currentBlock->keys[i].key){
             i++;
+        }
+
+        if(isLeaf(currentBlock)){
+            if(currentBlock->keys[i - 1].key == id){
+                return currentBlock->keys[i - 1].row; // Found the row
+            } else{
+                return NULL; // Not found
+            }
+        } else{
+            currentBlock = currentBlock->keys[i - 1].childBlock;
         }
 
         
