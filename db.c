@@ -253,6 +253,9 @@ ExecuteResult execute_insert(Statement* statement, Table* table){
     Row* row_to_insert = &(statement->row_to_insert);
 
     serialize_row(row_to_insert, row_slot(table, table->number_of_rows));
+
+    RID rid = {table->number_of_rows / ROWS_PER_PAGE, table->number_of_rows % ROWS_PER_PAGE};
+    btree_t* btree = insertion(NULL, row_to_insert->id, rid);
     table->number_of_rows++;
 
     return EXECUTE_SUCCESS;
