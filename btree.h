@@ -3,6 +3,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 //#include "db.h"   /* for Row, COLUMN_USERNAME_SIZE, etc. */
 
 #define COLUMN_USERNAME_SIZE 32
@@ -32,17 +33,22 @@
  *   An internal split *removes* the middle key from both halves.
  */
 
- typedef struct{
+/*  typedef struct{
     int id;
     char username[COLUMN_USERNAME_SIZE + 1];
     char email[COLUMN_EMAIL_SIZE + 1];
-} Row;
+} Row; */
 
+typedef struct{
+    uint32_t row_page_id;
+    uint32_t row_slot_id;
+} RID;
 
 typedef struct node {
     int key;
     struct block *childBlock;
-    Row* row;
+    uint32_t row_page_id;
+    uint32_t row_slot_id;
 } node;
 
 typedef struct block {
@@ -59,18 +65,12 @@ typedef struct btree {
 
 /* ---------- Public API ---------- */
 
-/* Create an empty B+ tree. keys_limit should be >= 4 and ideally even. */
-btree_t*  createBTree(int keys_limit);
-
-/* Free every block in the tree (does NOT free the Row objects). */
-void    destroyBTree(btree_t* tree);
-
 /* Insert a row. Returns the (possibly unchanged) tree for chaining. */
-btree_t*  insertion(btree_t* tree, Row* row);
+btree_t*  insertion(btree_t* tree, int rowId, RID rid);
 
 /* Search by id. If blocksVisited is non-NULL, increments it once per block
-   entered (including the leaf). Returns the Row on success, NULL otherwise. */
-Row*    search(btree_t* tree, int id, int* blocksVisited);
+   entered (including the leaf). Returns the RID on success, NULL otherwise. */
+RID*    search(btree_t* tree, int id, int* blocksVisited);
 
 /* Leaf test: true iff keys[0].childBlock is NULL. */
 int     isLeaf(block_t* block);
@@ -79,7 +79,7 @@ int     isLeaf(block_t* block);
 
 block_t* createBlock(int keys);
 
-void     insertLeaf(block_t* block, Row* row);
+void     insertLeaf(block_t* block, int rowId, RID rid);
 void     insertInternal(block_t* block, int key, block_t* childBlock);
 
 block_t* splitLeafBlock(block_t* block, int* promotedKey);
@@ -87,6 +87,6 @@ block_t* splitInternalBlock(block_t* block, int* promotedKey);
 
 /* Recursive insert. Returns NULL if no split, otherwise the new right sibling
    and writes the separator into *promotedKey. */
-block_t* insert(block_t* block, Row* row, int* promotedKey);
+block_t* insert(block_t* block, int rowId, RID rid, int* promotedKey);
 
 #endif /* BTREE_H */

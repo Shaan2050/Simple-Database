@@ -24,10 +24,10 @@ block_t* createBlock(int keys){
  * @param block The block into which to insert the row.
  * @param row The row to insert.
  */
-void insertLeaf(block_t* block, Row* row){
+void insertLeaf(block_t* block, int rowId, RID rid){
     int i = 1;
     int n = block->num_keys;
-    while(i <= n && row->id > block->keys[i].key){
+    while(i <= n && rowId > block->keys[i].key){
         i++;
     }
 
@@ -35,8 +35,9 @@ void insertLeaf(block_t* block, Row* row){
         block->keys[j] = block->keys[j - 1];
     }
 
-    block->keys[i].key = row->id;
-    block->keys[i].row = row;
+    block->keys[i].key = rowId;
+    block->keys[i].row_page_id = rid.row_page_id;
+    block->keys[i].row_slot_id = rid.row_slot_id;
 
     block->num_keys++;
 }
@@ -77,7 +78,8 @@ block_t *splitLeafBlock(block_t *block, int *promotedKey){
     for(int i = 1; i <= rightCount; i++){
         memmove(&newBlock->keys[i], &block->keys[i + midIndex], sizeof(node));
         block->keys[i + midIndex].key = 0;
-        block->keys[i + midIndex].row = NULL;
+        block->keys[i + midIndex].row_page_id = -1;
+        block->keys[i + midIndex].row_slot_id = -1;
         block->keys[i + midIndex].childBlock = NULL;
 
         newBlock->num_keys++;
@@ -113,19 +115,19 @@ block_t *splitInternalBlock(block_t *block, int *promotedKey){
     return newBlock;
 }
 
-btree_t* insertion(btree_t* btree, Row* row){
+btree_t* insertion(btree_t* btree, int rowId, RID rid){
     if(btree == NULL){
         btree = (btree_t*)malloc(sizeof(btree_t));
         btree->root = NULL;
     }
     if(btree->root == NULL){
         btree->root = createBlock(4); // Assuming a minimum degree of 4
-        insertLeaf(btree->root, row);
+        insertLeaf(btree->root, rowId, rid);
         return btree;
     }
 
     int promoted;
-    block_t* newRight = insert(btree->root, row, &promoted);
+    block_t* newRight = insert(btree->root, rowId, rid, &promoted);
     if(newRight != NULL){
         block_t* newRoot = createBlock(btree->root->keys_limit);
         newRoot->keys[0].childBlock = btree->root;   // leftmost child, no key
@@ -145,26 +147,26 @@ btree_t* insertion(btree_t* btree, Row* row){
  * @param promotedKey Pointer that is update with the key to be promoted if a split occurs.
  * @return Returns a pointer to the new block if a split occurs, otherwise returns NULL.
  */
-block_t *insert(block_t *block, Row *row, int *promotedKey){
+block_t *insert(block_t *block, int rowId, RID rid, int *promotedKey){
     if(isLeaf(block)){
         if(block->num_keys < block->keys_limit){
-            insertLeaf(block, row);
+            insertLeaf(block, rowId, rid);
             return NULL;
         } else{
             
             block_t *newLeaf = splitLeafBlock(block, promotedKey);
-            if(row->id >= *promotedKey){
-                insertLeaf(newLeaf, row);
+            if(rowId >= *promotedKey){
+                insertLeaf(newLeaf, rowId, rid);
             } else{
-                insertLeaf(block, row);
+                insertLeaf(block, rowId, rid);
             }
 
             return newLeaf;
         }
     } else{
         int i = 1;
-        while(i <= block->num_keys && row->id >= block->keys[i].key) i++;
-        block_t *newBlock = insert(block->keys[i - 1].childBlock, row, promotedKey);
+        while(i <= block->num_keys && rowId >= block->keys[i].key) i++;
+        block_t *newBlock = insert(block->keys[i - 1].childBlock, rowId, rid, promotedKey);
 
         if(newBlock != NULL){
             int childKey = *promotedKey;
@@ -191,7 +193,7 @@ block_t *insert(block_t *block, Row *row, int *promotedKey){
 }
 
 
-Row *search(btree_t* btree, int id, int *blocksVisited){
+RID *search(btree_t* btree, int id, int *blocksVisited){
     block_t* currentBlock = btree->root;
     *blocksVisited = 0;
     while(currentBlock != NULL){
@@ -203,7 +205,10 @@ Row *search(btree_t* btree, int id, int *blocksVisited){
 
         if(isLeaf(currentBlock)){
             if(currentBlock->keys[i - 1].key == id){
-                return currentBlock->keys[i - 1].row; // Found the row
+                RID *rid = (RID*)malloc(sizeof(RID));
+                rid->row_page_id = currentBlock->keys[i - 1].row_page_id;
+                rid->row_slot_id = currentBlock->keys[i - 1].row_slot_id;
+                return rid; // Found the row
             } else{
                 return NULL; // Not found
             }
