@@ -45,7 +45,7 @@ typedef struct{
 } RID;
 
 typedef struct node {
-    int key;
+    uint32_t key;
     struct block *childBlock;
     uint32_t row_page_id;
     uint32_t row_slot_id;
@@ -66,11 +66,11 @@ typedef struct btree {
 /* ---------- Public API ---------- */
 
 /* Insert a row. Returns the (possibly unchanged) tree for chaining. */
-btree_t*  insertion(btree_t* tree, int rowId, RID rid);
+btree_t*  insertion(btree_t* tree, uint32_t rowId, RID rid);
 
 /* Search by id. If blocksVisited is non-NULL, increments it once per block
    entered (including the leaf). Returns the RID on success, NULL otherwise. */
-RID*    search(btree_t* tree, int id, int* blocksVisited);
+RID*    search(btree_t* tree, uint32_t id, int* blocksVisited);
 
 /* Leaf test: true iff keys[0].childBlock is NULL. */
 int     isLeaf(block_t* block);
@@ -79,14 +79,17 @@ int     isLeaf(block_t* block);
 
 block_t* createBlock(int keys);
 
-void     insertLeaf(block_t* block, int rowId, RID rid);
-void     insertInternal(block_t* block, int key, block_t* childBlock);
+void     insertLeaf(block_t* block, uint32_t rowId, RID rid);
+void     insertInternal(block_t* block, uint32_t key, block_t* childBlock);
 
-block_t* splitLeafBlock(block_t* block, int* promotedKey);
-block_t* splitInternalBlock(block_t* block, int* promotedKey);
+block_t* splitLeafBlock(block_t* block, uint32_t* promotedKey);
+block_t* splitInternalBlock(block_t* block, uint32_t* promotedKey);
 
 /* Recursive insert. Returns NULL if no split, otherwise the new right sibling
    and writes the separator into *promotedKey. */
-block_t* insert(block_t* block, int rowId, RID rid, int* promotedKey);
+block_t* insert(block_t* block, uint32_t rowId, RID rid, uint32_t* promotedKey);
 
+block_t* leftmostLeaf(block_t* block);
+
+void freeBTree(block_t* block);
 #endif /* BTREE_H */

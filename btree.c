@@ -12,6 +12,7 @@ block_t* createBlock(int keys){
     newBlock->keys_limit = keys;
     newBlock->keys = (node*)calloc(keys + 1, sizeof(node));
     
+    newBlock->keys[0].key = UINT32_MAX; // Sentinel value for the leftmost child
     newBlock->next = NULL;
     newBlock->previous = NULL;
     return newBlock;
@@ -24,7 +25,7 @@ block_t* createBlock(int keys){
  * @param block The block into which to insert the row.
  * @param row The row to insert.
  */
-void insertLeaf(block_t* block, int rowId, RID rid){
+void insertLeaf(block_t* block, uint32_t rowId, RID rid){
     int i = 1;
     int n = block->num_keys;
     while(i <= n && rowId > block->keys[i].key){
@@ -42,7 +43,7 @@ void insertLeaf(block_t* block, int rowId, RID rid){
     block->num_keys++;
 }
 
-void insertInternal(block_t *block, int key, block_t *childBlock){
+void insertInternal(block_t *block, uint32_t key, block_t *childBlock){
     int i = 1;
     int n = block->num_keys;
     while(i <= n && key > block->keys[i].key){
@@ -60,7 +61,7 @@ void insertInternal(block_t *block, int key, block_t *childBlock){
 
 }
 
-block_t *splitLeafBlock(block_t *block, int *promotedKey){
+block_t *splitLeafBlock(block_t *block, uint32_t *promotedKey){
     block_t *newBlock = createBlock(block->keys_limit);
     int numKeys = block->num_keys;
     int midIndex = numKeys / 2; // 50-50 split
@@ -78,8 +79,8 @@ block_t *splitLeafBlock(block_t *block, int *promotedKey){
     for(int i = 1; i <= rightCount; i++){
         memmove(&newBlock->keys[i], &block->keys[i + midIndex], sizeof(node));
         block->keys[i + midIndex].key = 0;
-        block->keys[i + midIndex].row_page_id = -1;
-        block->keys[i + midIndex].row_slot_id = -1;
+        block->keys[i + midIndex].row_page_id = 0;
+        block->keys[i + midIndex].row_slot_id = 0;
         block->keys[i + midIndex].childBlock = NULL;
 
         newBlock->num_keys++;
@@ -90,7 +91,7 @@ block_t *splitLeafBlock(block_t *block, int *promotedKey){
     return newBlock;
 }
 
-block_t *splitInternalBlock(block_t *block, int *promotedKey){
+block_t *splitInternalBlock(block_t *block, uint32_t *promotedKey){
     block_t *newBlock = createBlock(block->keys_limit);
     int numKeys = block->num_keys;
     int midIndex = numKeys / 2; // 50-50 split
@@ -115,7 +116,7 @@ block_t *splitInternalBlock(block_t *block, int *promotedKey){
     return newBlock;
 }
 
-btree_t* insertion(btree_t* btree, int rowId, RID rid){
+btree_t* insertion(btree_t* btree, uint32_t rowId, RID rid){
     if(btree == NULL){
         btree = (btree_t*)malloc(sizeof(btree_t));
         btree->root = NULL;
@@ -126,7 +127,7 @@ btree_t* insertion(btree_t* btree, int rowId, RID rid){
         return btree;
     }
 
-    int promoted;
+    uint32_t promoted;
     block_t* newRight = insert(btree->root, rowId, rid, &promoted);
     if(newRight != NULL){
         block_t* newRoot = createBlock(btree->root->keys_limit);
@@ -147,7 +148,7 @@ btree_t* insertion(btree_t* btree, int rowId, RID rid){
  * @param promotedKey Pointer that is update with the key to be promoted if a split occurs.
  * @return Returns a pointer to the new block if a split occurs, otherwise returns NULL.
  */
-block_t *insert(block_t *block, int rowId, RID rid, int *promotedKey){
+block_t *insert(block_t *block, uint32_t rowId, RID rid, uint32_t *promotedKey){
     if(isLeaf(block)){
         if(block->num_keys < block->keys_limit){
             insertLeaf(block, rowId, rid);
@@ -169,12 +170,12 @@ block_t *insert(block_t *block, int rowId, RID rid, int *promotedKey){
         block_t *newBlock = insert(block->keys[i - 1].childBlock, rowId, rid, promotedKey);
 
         if(newBlock != NULL){
-            int childKey = *promotedKey;
+            uint32_t childKey = *promotedKey;
             if(block->num_keys < block->keys_limit){
                 insertInternal(block, childKey, newBlock);
                 return NULL;
             } else{
-                int thisPromotedKey; // This will hold the key to be promoted after splitting the internal block
+                uint32_t thisPromotedKey; // This will hold the key to be promoted after splitting the internal block
                 block_t *splitBlock = splitInternalBlock(block, &thisPromotedKey);
 
                 // Determines if new row should go to the left or right block after the split
@@ -192,8 +193,15 @@ block_t *insert(block_t *block, int rowId, RID rid, int *promotedKey){
     }
 }
 
+block_t *leftmostLeaf(block_t *block){
+    while(block && !isLeaf(block)){
+        block = block->keys[0].childBlock;
+    }
+    return block;
+}
 
-RID *search(btree_t* btree, int id, int *blocksVisited){
+
+RID *search(btree_t* btree, uint32_t id, int *blocksVisited){
     block_t* currentBlock = btree->root;
     *blocksVisited = 0;
     while(currentBlock != NULL){
@@ -204,10 +212,11 @@ RID *search(btree_t* btree, int id, int *blocksVisited){
         }
 
         if(isLeaf(currentBlock)){
-            if(currentBlock->keys[i - 1].key == id){
+            int checlkIndex = i - 1;
+            if(checlkIndex >= 1 && checlkIndex <= currentBlock->num_keys && currentBlock->keys[checlkIndex].key == id){
                 RID *rid = (RID*)malloc(sizeof(RID));
-                rid->row_page_id = currentBlock->keys[i - 1].row_page_id;
-                rid->row_slot_id = currentBlock->keys[i - 1].row_slot_id;
+                rid->row_page_id = currentBlock->keys[checlkIndex].row_page_id;
+                rid->row_slot_id = currentBlock->keys[checlkIndex].row_slot_id;
                 return rid; // Found the row
             } else{
                 return NULL; // Not found
@@ -231,4 +240,17 @@ int isLeaf(block_t* block){
         }
     }
     return 1; // Is a leaf
+}
+
+void freeBTree(block_t *block){
+    if(block == NULL){
+        return;
+    }
+    if(!isLeaf(block)){
+        for(int i = 0; i <= block->num_keys; i++){
+            freeBTree(block->keys[i].childBlock);
+        }
+    }
+    free(block->keys);
+    free(block);
 }
