@@ -1,0 +1,14 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build-btree",
+            "type": "shell",
+            "command": "C:\\msys64\\ucrt64\\bin\\mingw32-make.exe",
+            "args": [],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": ["$gcc"],
+            "group": { "kind": "build", "isDefault": true }
+        }
+    ]
+}

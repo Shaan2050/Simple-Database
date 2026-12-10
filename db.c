@@ -4,89 +4,12 @@
 #include <stdio.h>
 #include <stdint.h>
 
+#include "db.h"
+
 #ifdef __APPLE__
 #include <sys/types.h>
 #endif
 
-#ifdef _WIN32
-typedef long long ssize_t;
-#endif
-
-#define COLUMN_USERNAME_SIZE 32
-#define COLUMN_EMAIL_SIZE 255
-#define TABLE_MAX_PAGES 100
-
-#define size_of_attribute(Struct, Attribute) sizeof(((Struct*)0) -> Attribute)
-
-typedef struct{
-    char *buffer;
-    size_t buffer_length;
-    size_t input_length;
-} InputBuffer;
-
-typedef enum{
-    META_COMMAND_SUCCESS,
-    META_COMMAND_UNRECOGNIZED_COMMAND
-} MetaCommand;
-
-typedef enum{
-    PREPARE_SUCCESS,
-    PREPARE_NEGATIVE_ID,
-    PREPARE_UNRECOGNIZED_STATEMENT,
-    PREPARE_STATEMENT_TOO_LONG,
-    SYNTAX_ERROR
-} PrepareResult;
-
-typedef enum{
-    STATEMENT_INSERT,
-    STATEMENT_SELECT
-} StatementType;
-
-typedef enum{
-    EXECUTE_SUCCESS,
-    EXECUTE_TABLE_FULL,
-    EXECUTE_TABLE_EMPTY
-} ExecuteResult;
-
-typedef struct{
-    uint32_t id;
-    char username[COLUMN_USERNAME_SIZE + 1];
-    char email[COLUMN_EMAIL_SIZE + 1];
-} Row;
-
-typedef struct{
-    StatementType type;
-    Row row_to_insert;
-} Statement;
-
-#define ID_SIZE        size_of_attribute(Row, id)
-#define USERNAME_SIZE  size_of_attribute(Row, username)
-#define EMAIL_SIZE     size_of_attribute(Row, email)
-#define ID_OFFSET      0
-#define USERNAME_OFFSET (ID_OFFSET + ID_SIZE)
-#define EMAIL_OFFSET    (USERNAME_OFFSET + USERNAME_SIZE)
-
-#define PAGE_SIZE 4096
-#define ROW_SIZE        (ID_SIZE + USERNAME_SIZE + EMAIL_SIZE)
-#define ROWS_PER_PAGE   (PAGE_SIZE / ROW_SIZE)
-#define TABLE_MAX_ROWS  (TABLE_MAX_PAGES * ROWS_PER_PAGE)
-
-typedef struct{
-    uint32_t number_of_rows;
-    void* pages[TABLE_MAX_PAGES];
-} Table;
-
-void read_input(InputBuffer *input_buffer);
-void print_row(Row* row);
-void print_prompt(void);
-ExecuteResult execute_insert(Statement* statement, Table* table);
-ExecuteResult execute_select(Statement* statement, Table* table);
-ExecuteResult execute_statement(Statement* statement, Table* table);
-void* row_slot(Table* table, uint32_t row_num);
-Table* new_table();
-void free_table(Table* table);
-MetaCommand do_meta_command(InputBuffer *input_buffer);
-PrepareResult prepare_statement(InputBuffer *input_buffer, Statement *statement);
 
 InputBuffer *new_input_buffer(void){
     InputBuffer *input_buffer = (InputBuffer*)malloc((sizeof(InputBuffer)));
@@ -102,14 +25,15 @@ void close_input_buffer(InputBuffer *input_buffer){
     free(input_buffer);
 }
 
-int main(int argc, char *argv[]){
+#ifndef RUN_TESTS
+int main(void){
     InputBuffer *input_buffer = new_input_buffer();
     Table* table = new_table();
     while(true){
         print_prompt();
         read_input(input_buffer);
         if(input_buffer->buffer[0] == '.'){
-            switch(do_meta_command(input_buffer)){
+            switch(do_meta_command(input_buffer, table)){
                 case(META_COMMAND_SUCCESS):
                     continue;
                 case(META_COMMAND_UNRECOGNIZED_COMMAND):
@@ -131,6 +55,9 @@ int main(int argc, char *argv[]){
             case(PREPARE_UNRECOGNIZED_STATEMENT):
                 printf("Unrecognized keyword at start of %s ", input_buffer->buffer);
                 continue;
+            case(SYNTAX_ERROR):
+                printf("Syntax error. Could not parse statement.\n");
+                continue;
         }
 
         switch(execute_statement(&statement, table)){
@@ -143,22 +70,63 @@ int main(int argc, char *argv[]){
             case(EXECUTE_TABLE_EMPTY):
                 printf("Execution failed: table is empty.\n");
                 break;
+            case(EXECUTE_ROW_NOT_FOUND):
+                printf("Execution failed: row not found with id %u.\n", statement.id_to_select);
+                break;
+            case(EXECUTE_TABLE_NOT_OPEN):
+                printf("Execution failed: table is not open. Use .open <filename> to open a table.\n");
+                break;
         }
     }
+    
 }
+#endif
 
-MetaCommand do_meta_command(InputBuffer *input_buffer){
-     if(strcmp(input_buffer->buffer, ".exit") == 0){
-            exit(EXIT_SUCCESS);
-     } else{
-        return META_COMMAND_UNRECOGNIZED_COMMAND;
-     }
+MetaCommand do_meta_command(InputBuffer *input_buffer, Table* table){
+    char* cmd = strtok(input_buffer->buffer, " ");
+    if(cmd == NULL) return META_COMMAND_UNRECOGNIZED_COMMAND;
+
+    if(strcmp(cmd, ".exit") == 0){
+        free(input_buffer->buffer);
+        free_table(table);
+        exit(EXIT_SUCCESS);
+    }
+
+    if(strcmp(cmd, ".open") == 0){
+        char* arg = strtok(NULL, " ");
+        if(arg == NULL){
+            printf("Usage: .open <filename>\n");
+            return META_COMMAND_UNRECOGNIZED_COMMAND;
+        }
+        if(table->number_of_rows > 0){
+            printf("Table already has %u rows. Save and restart to open another.\n",
+                   table->number_of_rows);
+            return META_COMMAND_UNRECOGNIZED_COMMAND;
+        }
+        loadData(table, arg);
+        snprintf(table->filename, sizeof(table->filename), "%s", arg);
+        return META_COMMAND_SUCCESS;
+    }
+
+    if(strcmp(cmd, ".save") == 0){
+        char* arg = strtok(NULL, " ");
+        const char* name = arg ? arg : table->filename;
+        if(name[0] == '\0'){
+            printf("Usage: .save <filename>   (first save requires a name)\n");
+            return META_COMMAND_UNRECOGNIZED_COMMAND;
+        }
+        saveData(table, name);
+        snprintf(table->filename, sizeof(table->filename), "%s", name);
+        return META_COMMAND_SUCCESS;
+    }
+
+    return META_COMMAND_UNRECOGNIZED_COMMAND;
 }
 
 PrepareResult prepare_insert(InputBuffer* input_buffer, Statement* statement){
     statement->type = STATEMENT_INSERT;
 
-    char* keyword = strtok(input_buffer->buffer, " ");
+    strtok(input_buffer->buffer, " ");
     char* id_string = strtok(NULL, " ");
     char* username = strtok(NULL, " ");
     char* email = strtok(NULL, " ");
@@ -181,14 +149,50 @@ PrepareResult prepare_insert(InputBuffer* input_buffer, Statement* statement){
     return PREPARE_SUCCESS;
 }
 
+PrepareResult prepare_select(InputBuffer* input_buffer, Statement* statement){
+    statement->type = STATEMENT_SELECT;
+
+    strtok(input_buffer->buffer, " ");
+    char* filler = strtok(NULL, " ");
+    char* database = strtok(NULL, " ");
+    
+    char* clause = strtok(NULL, " ");
+    char* condition = strtok(NULL, " ");
+
+    
+    if(filler == NULL || strcmp(filler, "from") != 0 || database == NULL){
+        return SYNTAX_ERROR;
+    }
+    strcpy(statement->database_name, database);
+
+    if(clause != NULL){
+        if(strcmp(clause, "where") != 0 || condition == NULL){
+            return SYNTAX_ERROR;
+        }
+
+        int raw_id = atoi(condition);
+
+        //fprintf(stderr, "[debug] clause='%s' condition='%s' raw_id=%d\n",
+        //clause, condition, raw_id);
+
+        if(raw_id < 0) return PREPARE_NEGATIVE_ID;
+
+        statement->id_to_select = (uint32_t)raw_id;
+        statement->type = STATEMENT_SELECT_WHERE;
+    }
+
+    return PREPARE_SUCCESS;
+
+}
+
 PrepareResult prepare_statement(InputBuffer *input_buffer, Statement *statement){
     if(strncmp(input_buffer->buffer, "insert", 6) == 0){
         return prepare_insert(input_buffer, statement);
     }
     if(strncmp(input_buffer->buffer, "select", 6) == 0){
-        statement->type = STATEMENT_SELECT;
-        return PREPARE_SUCCESS;
+        return prepare_select(input_buffer, statement);
     }
+
     return PREPARE_UNRECOGNIZED_STATEMENT;
 }
 
@@ -211,9 +215,27 @@ ExecuteResult execute_statement(Statement *statement, Table* table){
     switch(statement->type){
         case(STATEMENT_INSERT):
             return execute_insert(statement, table);
+
         case(STATEMENT_SELECT):
-            return execute_select(statement, table);
+            if(table->filename[0] == '\0'){
+                return EXECUTE_TABLE_NOT_OPEN;
+            }
+            if(statement->database_name[0] != '\0' &&
+               strcmp(statement->database_name, table->filename) != 0){
+                return EXECUTE_TABLE_NOT_OPEN;
+            }
+            return execute_select(table);
+        case(STATEMENT_SELECT_WHERE):
+            if(table->filename[0] == '\0'){
+                return EXECUTE_TABLE_NOT_OPEN;
+            }
+            if(statement->database_name[0] != '\0' &&
+               strcmp(statement->database_name, table->filename) != 0){
+                return EXECUTE_TABLE_NOT_OPEN;
+            }
+            return execute_select_where(table, statement->id_to_select);
     }
+    return EXECUTE_SUCCESS;
 }
 
 void read_input(InputBuffer *input_buffer){
@@ -254,9 +276,48 @@ void* row_slot(Table* table, uint32_t row_num){
     return (char*)page + byte_offset;
 }
 
+void saveData(Table* table, const char* filename){
+    char path[256];
+    snprintf(path, sizeof(path), "%s.db", filename);
+    FILE* file = fopen(path, "wb");
+    if(file == NULL){
+        printf("Error opening file.\n");
+        return;
+    }
+    for(uint32_t i = 0;i < table->number_of_rows; i++){
+        Row row;
+        deserialize_row(row_slot(table, i), &row);
+        fwrite(&row, sizeof(Row), 1, file);
+    }
+    fclose(file);
+    printf("Saved %u rows to %s\n", table->number_of_rows, filename);
+}
+
+void loadData(Table* table, const char* filename){
+    char path[256];
+    snprintf(path, sizeof(path), "%s.db", filename);
+    FILE* file = fopen(path, "rb");
+    if(file == NULL){
+        printf("Error opening file.\n");
+        return;
+    }
+    Row row;
+    while(fread(&row, sizeof(Row), 1, file) == 1){
+        Statement statement;
+        statement.type = STATEMENT_INSERT;
+        statement.row_to_insert = row;
+        execute_insert(&statement, table);
+    }
+    fclose(file);
+    printf("Loaded %u rows from %s\n", table->number_of_rows, filename);
+}
+
+
 Table* new_table(){
     Table* table = (Table*)malloc(sizeof(Table));
     table->number_of_rows = 0;
+    table->btree = NULL;
+    table->filename[0] = '\0'; // Initialize filename to an empty string
     for(uint32_t i = 0; i < TABLE_MAX_PAGES; i++){
         table->pages[i] = NULL;
     }
@@ -267,6 +328,10 @@ void free_table(Table* table){
     for(uint32_t i = 0; i < TABLE_MAX_PAGES; i++){
         free(table->pages[i]);
     }
+    if(table->btree != NULL){
+        freeBTree(table->btree->root);
+    }
+    free(table->btree);
     free(table);
 }
 
@@ -278,25 +343,53 @@ ExecuteResult execute_insert(Statement* statement, Table* table){
     Row* row_to_insert = &(statement->row_to_insert);
 
     serialize_row(row_to_insert, row_slot(table, table->number_of_rows));
+
+    RID rid = {table->number_of_rows / ROWS_PER_PAGE, table->number_of_rows % ROWS_PER_PAGE};
+    table->btree = insertion(table->btree, row_to_insert->id, rid);
     table->number_of_rows++;
 
     return EXECUTE_SUCCESS;
 }
 
-ExecuteResult execute_select(Statement* statement, Table* table){
+ExecuteResult execute_select(Table* table){
     if(table->number_of_rows == 0){
         return EXECUTE_TABLE_EMPTY;
     }
+    block_t* leftMost = leftmostLeaf(table->btree->root);
+    RID rid;
     Row row;
-    for(uint32_t i = 0; i < table->number_of_rows;i++){
-        deserialize_row(row_slot(table, i), &row);
-        print_row(&row);
+    while(leftMost != NULL && isLeaf(leftMost)){
+        for(int i = 1; i <= leftMost->num_keys; i++){
+            rid.row_page_id = leftMost->keys[i].row_page_id;
+            rid.row_slot_id = leftMost->keys[i].row_slot_id;
+            deserialize_row(row_slot(table, rid.row_page_id * ROWS_PER_PAGE + rid.row_slot_id), &row);
+            print_row(&row);
+        }
+        leftMost = leftMost->next;
     }
     return EXECUTE_SUCCESS;
 }
 
+ExecuteResult execute_select_where(Table *table, uint32_t id){
+    // fprintf(stderr, "[debug] execute_select_where(id=%u)\n", id);
+    if(table->btree == NULL || table->number_of_rows == 0){
+        return EXECUTE_TABLE_EMPTY;
+    }
+    int blocksVisited = 0;
+    RID *rid = search(table->btree, id, &blocksVisited);
+
+    if(rid == NULL){
+        return EXECUTE_ROW_NOT_FOUND;
+    }
+    Row row;
+    deserialize_row(row_slot(table, rid->row_page_id * ROWS_PER_PAGE + rid->row_slot_id), &row);
+    print_row(&row);
+    free(rid);
+    return EXECUTE_SUCCESS;
+}
+
 void print_row(Row* row){
-    printf("%d, %s, %s\n", row->id, row->username, row->email);
+    printf("%u, %s, %s\n", row->id, row->username, row->email);
 }
 
 void print_prompt(void){
