@@ -32,13 +32,16 @@ typedef enum{
 
 typedef enum{
     STATEMENT_INSERT,
-    STATEMENT_SELECT
+    STATEMENT_SELECT,
+    STATEMENT_SELECT_WHERE
 } StatementType;
 
 typedef enum{
     EXECUTE_SUCCESS,
     EXECUTE_TABLE_FULL,
-    EXECUTE_TABLE_EMPTY
+    EXECUTE_TABLE_EMPTY,
+    EXECUTE_TABLE_NOT_OPEN,
+    EXECUTE_ROW_NOT_FOUND
 } ExecuteResult;
 
 typedef struct{
@@ -51,6 +54,7 @@ typedef struct{
     StatementType type;
     Row row_to_insert;
     char database_name[100];
+    uint32_t id_to_select; // For SELECT statements with WHERE clause
 } Statement;
 
 
@@ -69,15 +73,22 @@ typedef struct{
 typedef struct{
     uint32_t number_of_rows;
     void* pages[TABLE_MAX_PAGES];
+    btree_t* btree;
+    char filename[256];
 } Table;
 
 void read_input(InputBuffer *input_buffer);
 void print_row(Row* row);
 void print_prompt(void);
 ExecuteResult execute_insert(Statement* statement, Table* table);
-ExecuteResult execute_select(Statement* statement, Table* table);
+ExecuteResult execute_select(Table* table);
+ExecuteResult execute_select_where(Table *table, uint32_t id);
 ExecuteResult execute_statement(Statement* statement, Table* table);
+
 void* row_slot(Table* table, uint32_t row_num);
+void serialize_row(Row* source, void* destination);
+void deserialize_row(void* source, Row* destination);
+
 Table* new_table();
 void free_table(Table* table);
 void saveData(Table* table, const char* filename);
